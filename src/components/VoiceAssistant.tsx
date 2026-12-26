@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Mic, MicOff, Send, Volume2, VolumeX } from 'lucide-react';
+import { api } from '../services/api';
 import type { Vehicle } from '../types/domain';
 
 export type OwnerAssistantAction =
@@ -107,25 +108,7 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
       let responseText = '';
 
       try {
-        if (q.includes('book') || q.includes('appointment') || q.includes('schedule')) {
-          responseText = `Sure, opening service booking for your ${vehicle.name}.`;
-          await onAction('open-booking');
-        } else if (q.includes('check') || q.includes('scan') || q.includes('diagnostic')) {
-          const updated = await onAction('run-diagnostics');
-          responseText =
-            typeof updated === 'string' && updated
-              ? updated
-              : `Health check complete for ${vehicle.name}.`;
-        } else if (q.includes('fault') || q.includes('problem') || q.includes('issue') || q.includes('wrong') || q.includes('battery') || q.includes('alert')) {
-          if (vehicle.faults.length === 0) {
-            responseText = `Good news — no active problems found on your ${vehicle.name}.`;
-          } else {
-            const first = vehicle.faults[0];
-            responseText = `${vehicle.name} has ${vehicle.faults.length} active issue${vehicle.faults.length > 1 ? 's' : ''}: ${first.title}. ${first.description}`;
-          }
-        } else if (q.includes('health') || q.includes('score') || q.includes('status') || q.includes('how')) {
-          responseText = getHealthSummary(vehicle);
-        } else if (q.includes('vehicle tab') || q.includes('open vehicle') || q.includes('my car')) {
+        if (q.includes('vehicle tab') || q.includes('open vehicle') || q.includes('my car')) {
           responseText = 'Opening your Vehicle details.';
           await onAction('tab-vehicle');
         } else if (q.includes('service tab') || q.includes('my service') || q.includes('upcoming')) {
@@ -138,12 +121,22 @@ export const VoiceAssistant: React.FC<VoiceAssistantProps> = ({
           responseText = 'Taking you back to Home.';
           await onAction('tab-home');
         } else if (q.includes('help') || q.includes('what can you do')) {
-          responseText = 'You can ask: "How is my car?", "Any problems?", "Run a health check", or "Book service".';
+          responseText = 'Ask: "How is my car?", "Show sensor values", "Any problems?", "Run a check", or "Book service".';
         } else {
-          responseText = `${getHealthSummary(vehicle)} Try asking "Any problems?", "Run a check", or "Book service".`;
+          // Query the real backend Customer Engagement Agent
+          const agentRes = await api.askAssistant(cleaned, vehicle.id);
+          responseText = agentRes.reply;
+          if (agentRes.suggestedAction === 'open-booking') {
+            await onAction('open-booking');
+          } else if (agentRes.suggestedAction === 'run-diagnostics') {
+            const updated = await onAction('run-diagnostics');
+            if (typeof updated === 'string' && updated) responseText = updated;
+          } else if (agentRes.suggestedAction === 'tab-service') {
+            await onAction('tab-service');
+          }
         }
       } catch (err) {
-        responseText = err instanceof Error ? err.message : 'Something went wrong running that request.';
+        responseText = err instanceof Error ? err.message : getHealthSummary(vehicle);
       } finally {
         setReply(responseText);
         setIsProcessing(false);

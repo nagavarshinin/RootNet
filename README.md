@@ -1,66 +1,113 @@
-# RootNet — Real-Time Vehicle Predictive Maintenance
+# RootNet — Multi-Agent Real-Time Predictive Vehicle Maintenance Platform
 
-React + Vite frontend connected to a Node.js / Express + WebSocket backend (`/server`).
+RootNet connects **vehicle owners**, **service centers**, and **OEM manufacturers** through a real-time **React + Vite** frontend, a **Node.js/Express + WebSocket** backend, a persistent **SQLite** database (`node:sqlite`), a trained **scikit-learn** ML inference worker, and a **Master Agent + 6 specialized agents** orchestration graph.
 
-## Quick Start
+---
 
-Install dependencies once (root and server):
+## Transparency Notice (Audit Findings)
 
-```bash
-npm install
-npm --prefix server install
-```
+- **No pre-trained model files or OEM/OBD datasets** were present in this repository.
+- To provide genuine end-to-end ML inference instead of random scores, [`ml/train.py`](ml/train.py) generates a **physics-grounded synthetic dataset** (`ml/data/vehicle_telemetry.csv`, 6,000 samples) and trains real `scikit-learn` models (`RandomForestClassifier` + `IsolationForest`).
+- Measured held-out test-set metrics (saved in `ml/artifacts/model_metadata.json`, never hardcoded):
+  - **Status Classifier (`healthy` / `warning` / `critical`)**: `96.17%` accuracy, `0.9512` macro F1
+  - **Fault Classifier (`none`, `battery_thermal`, `coolant_restriction`, `powertrain_vibration`, `pressure_drop`, `sensor_drift`)**: `94.75%` accuracy, `0.9068` macro F1
+  - *Retrain `python ml/train.py` on real vehicle telemetry before production deployment.*
+- **PostgreSQL / Docker** are not installed in this local environment, so persistence uses Node.js 24's built-in **SQLite (`node:sqlite`)** database (`server/data/rootnet.db`). The schema is standard SQL and `server/.env.example` documents `DATABASE_URL` for future PostgreSQL migration.
+- **No external LLM API key is required or exposed**: the Master Agent and 6 specialized agents execute as an explicit, auditable state-graph orchestrator modeled on LangGraph's `StateGraph` pattern.
 
-Run both frontend and backend together:
-
-```bash
-npm run dev:all
-```
-
-Or run them in separate terminals:
-
-```bash
-# Terminal 1 — Backend API & WebSocket server (port 4000)
-npm run server
-
-# Terminal 2 — Vite frontend (port 5173, proxies /api and /ws)
-npm run dev
-```
+---
 
 ## Architecture
 
-- **Frontend (`src/`)**:
-  - [domain.ts](src/types/domain.ts): Shared TypeScript types.
-  - [api.ts](src/services/api.ts): Typed REST client (`/api/...`).
-  - [RealtimeContext.tsx](src/context/RealtimeContext.tsx): Initial snapshot fetch + WebSocket subscription (`/ws`) with automatic reconnect and live action helpers.
-  - Connected views: `/oem` (`OemDashboard`), `/service` (`ServiceCenter`), `/owner` (`OwnerApp`).
-- **Backend (`server/`)**:
-  - [index.js](server/index.js): Express REST API + `ws` WebSocket server broadcasting snapshots on telemetry updates and mutations.
-  - [store.js](server/store.js): In-memory state store, telemetry simulator (toggle via `SIMULATION_ENABLED=false`), and mutation handlers.
+```mermaid
+flowchart LR
+  UI["React + Vite Frontend (/oem, /service, /owner)"] -- "REST + Bearer Auth" --> API["Express API + Security/RBAC"]
+  UI <-- "WebSocket /ws" --> WS["WebSocket Broadcaster"]
+  API --> MA["Master Agent Orchestrator"]
+  MA --> A1["1. Data Analysis Agent"]
+  A1 --> ML["Python scikit-learn Worker (RF + IsolationForest)"]
+  MA --> A2["2. Diagnosis Agent"]
+  MA --> A3["3. Customer Engagement Agent"]
+  MA --> A4["4. Scheduling Agent"]
+  MA --> A5["5. Feedback Agent"]
+  MA --> A6["6. Manufacturing Insights Agent"]
+  API --> DB[("SQLite DB (server/data/rootnet.db)")]
+  MA --> DB
+  API --> WS
+```
 
-## REST API & Telemetry Ingestion
+---
 
-| Method | Endpoint | Description |
-| --- | --- | --- |
-| `GET` | `/api/health` | Server status and connected WebSocket count |
-| `GET` | `/api/snapshot` | Full real-time state snapshot |
-| `GET` | `/api/vehicles` | List vehicles |
-| `POST` | `/api/telemetry` | Ingest live telemetry (`{ vehicleId, healthScore, fault? }`) |
-| `POST` | `/api/vehicles/:id/diagnostics` | Run vehicle diagnostics |
-| `POST` | `/api/alerts/:id/acknowledge` | Acknowledge an alert |
-| `POST` | `/api/technicians/:id/assign` | Assign a technician (`{ task, vehicleId?, faultId? }`) |
-| `POST` | `/api/technicians/:id/release` | Release a technician back to available |
-| `POST` | `/api/appointments` | Schedule service (`{ time, vehicle, vehicleId?, serviceType }`) |
+## Tech Stack
 
-Example live telemetry push:
+- **Frontend**: React 19, TypeScript, Vite, Tailwind CSS, Recharts, Lucide Icons, Web Speech API
+- **Backend**: Node.js 24, Express 5, `ws` WebSocket server, `node:sqlite`, `node:crypto` (scrypt + SHA-256 session tokens)
+- **ML Pipeline**: Python 3.10+, `scikit-learn`, `pandas`, `numpy`, `joblib`
+
+---
+
+## Installation & Setup
 
 ```bash
-curl -X POST http://localhost:4000/api/telemetry \
-  -H "Content-Type: application/json" \
-  -d '{"vehicleId":"v3","healthScore":62,"fault":{"title":"Sensor Drift","severity":"medium","description":"Front radar calibration drift detected."}}'
+# 1. Install frontend and backend dependencies
+npm install
+npm --prefix server install
+
+# 2. Install Python ML dependencies (if needed)
+pip install -r ml/requirements.txt
+
+# 3. Train ML models & generate artifacts (already pre-run in this repo)
+python ml/train.py
+
+# 4. Run frontend + backend together
+npm run dev:all
 ```
+
+Or run them separately:
+
+```bash
+npm run server   # http://localhost:4000 & ws://localhost:4000/ws
+npm run dev      # http://localhost:5173 (proxies /api and /ws)
+```
+
+---
+
+## Local Dev Demo Accounts
+
+Seeded once when `server/data/rootnet.db` is empty (password configurable via `DEMO_PASSWORD`, default `rootnet123`):
+
+| Role | Email | Capabilities |
+| --- | --- | --- |
+| **OEM** | `oem@rootnet.local` | All analytics, submit ML telemetry, generate manufacturing reports, manage faults/alerts |
+| **Service** | `service@rootnet.local` | Submit telemetry, assign/release technicians, resolve faults, update appointment statuses |
+| **Owner** | `owner@rootnet.local` | Book service, run ML health checks, submit feedback, read notifications, Voice Assistant |
+
+---
+
+## Key API Endpoints
+
+| Method | Endpoint | Auth / Role | Purpose |
+| --- | --- | --- | --- |
+| `GET` | `/api/health` | Public | Server, SQLite, WS, and ML worker health |
+| `GET` | `/api/ml/metadata` | Public | Real model metrics & dataset source notice |
+| `POST` | `/api/auth/login`, `/register`, `/logout` | Public | Session auth (hashed opaque tokens in SQLite) |
+| `GET` | `/api/snapshot` | Public | Full real-time fleet snapshot |
+| `POST` | `/api/telemetry` | `oem` / `service` or `x-telemetry-key` | Ingest 6 sensor channels → ML + Master Agent |
+| `POST` | `/api/vehicles/:id/diagnostics` | Auth | Re-run ML + agents on latest reading |
+| `POST` | `/api/faults/:id/resolve` | `service` / `oem` | Resolve fault & release technician |
+| `POST` | `/api/alerts/:id/acknowledge` | `service` / `oem` | Mark alert done |
+| `POST` | `/api/technicians/:id/assign`, `/release` | `service` / `oem` | Technician dispatch |
+| `POST` | `/api/appointments` | Auth | Schedule service appointment |
+| `PATCH` | `/api/appointments/:id/status` | `service` / `oem` | Update appointment status |
+| `POST` | `/api/feedback` | Auth | Save & analyze feedback (Feedback Agent) |
+| `POST` | `/api/assistant/query` | Public | Customer Engagement Agent Q&A |
+| `POST` | `/api/notifications/:id/read` | Auth | Mark customer notification read |
+| `GET` | `/api/agents/runs` | Public | Multi-agent execution traces |
+| `POST` | `/api/manufacturing/reports/generate` | `oem` | Generate recurring defect report |
+
+---
 
 ## Environment Variables
 
-- **Frontend (`.env.example`)**: Leave unset during local dev (uses Vite proxy). Set `VITE_API_BASE_URL` and `VITE_WS_URL` when connecting to a separate host.
-- **Backend (`server/.env.example`)**: `PORT` (default `4000`), `CORS_ORIGIN` (default `*`), `SIMULATION_ENABLED` (default `true`), `SIMULATION_INTERVAL_MS` (default `4000`).
+- **Root `.env.example`**: `VITE_API_BASE_URL`, `VITE_WS_URL` (leave unset in local dev to use Vite proxy).
+- **Backend `server/.env.example`**: `PORT`, `CORS_ORIGIN`, `SQLITE_PATH`, `PYTHON_BIN`, `TELEMETRY_API_KEY`, `DEMO_PASSWORD`, `DATABASE_URL` (future PostgreSQL migration).

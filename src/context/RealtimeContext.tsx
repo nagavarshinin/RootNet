@@ -1,6 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api, getWebSocketUrl } from '../services/api';
-import type { ConnectionStatus, RealtimeSnapshot, WebSocketMessage } from '../types/domain';
+import type {
+  AppointmentStatus,
+  ConnectionStatus,
+  RealtimeSnapshot,
+  SensorReading,
+  WebSocketMessage,
+} from '../types/domain';
 import { RealtimeContext } from './useRealtime';
 
 export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
@@ -114,8 +120,18 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, []);
 
-  const runDiagnostics = useCallback(async (vehicleId: string) => {
-    const res = await api.runDiagnostics(vehicleId);
+  const submitTelemetry = useCallback(async (vehicleId: string, reading: SensorReading) => {
+    const res = await api.submitTelemetry(vehicleId, reading);
+    setSnapshot(res.snapshot);
+  }, []);
+
+  const runDiagnostics = useCallback(async (vehicleId: string, reading?: SensorReading) => {
+    const res = await api.runDiagnostics(vehicleId, reading);
+    setSnapshot(res.snapshot);
+  }, []);
+
+  const resolveFault = useCallback(async (faultId: string) => {
+    const res = await api.resolveFault(faultId);
     setSnapshot(res.snapshot);
   }, []);
 
@@ -138,6 +154,8 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       vehicle: string;
       vehicleId?: string;
       serviceType: string;
+      scheduledFor?: string;
+      priority?: 'normal' | 'high' | 'urgent';
     }) => {
       const res = await api.createAppointment(payload);
       setSnapshot(res.snapshot);
@@ -145,8 +163,36 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     []
   );
 
+  const updateAppointmentStatus = useCallback(async (appointmentId: string, status: AppointmentStatus) => {
+    const res = await api.updateAppointmentStatus(appointmentId, status);
+    setSnapshot(res.snapshot);
+  }, []);
+
   const acknowledgeAlert = useCallback(async (alertId: string) => {
     const res = await api.acknowledgeAlert(alertId);
+    setSnapshot(res.snapshot);
+  }, []);
+
+  const submitFeedback = useCallback(
+    async (payload: {
+      rating: number;
+      comment: string;
+      vehicleId?: string;
+      appointmentId?: string;
+    }) => {
+      const res = await api.submitFeedback(payload);
+      setSnapshot(res.snapshot);
+    },
+    []
+  );
+
+  const markNotificationRead = useCallback(async (id: string) => {
+    const res = await api.markNotificationRead(id);
+    setSnapshot(res.snapshot);
+  }, []);
+
+  const generateManufacturingReport = useCallback(async () => {
+    const res = await api.generateManufacturingReport();
     setSnapshot(res.snapshot);
   }, []);
 
@@ -160,11 +206,17 @@ export const RealtimeProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         searchQuery,
         setSearchQuery,
         refresh,
+        submitTelemetry,
         runDiagnostics,
+        resolveFault,
         assignTechnician,
         releaseTechnician,
         createAppointment,
+        updateAppointmentStatus,
         acknowledgeAlert,
+        submitFeedback,
+        markNotificationRead,
+        generateManufacturingReport,
       }}
     >
       {children}

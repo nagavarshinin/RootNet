@@ -4,19 +4,36 @@ import OemDashboard from './pages/OemDashboard';
 import ServiceCenter from './pages/ServiceCenter';
 import OwnerApp from './pages/OwnerApp';
 import { RealtimeProvider } from './context/RealtimeContext';
+import { AuthProvider } from './context/AuthContext';
 import { useRealtime } from './context/useRealtime';
+import { useAuth } from './context/useAuth';
 import { ConnectionBadge } from './components/ConnectionBadge';
+import { AuthModal } from './components/AuthModal';
 
 const Landing = () => {
   const { connectionStatus } = useRealtime();
+  const { user, openAuthModal } = useAuth();
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center space-y-8 p-6">
       <div className="text-center space-y-3">
         <h1 className="text-5xl font-bold text-accent-primary">RootNet</h1>
-        <p className="text-text-secondary">Vehicle Predictive Maintenance Platform</p>
-        <div className="pt-1">
+        <p className="text-text-secondary">Multi-Agent Predictive Vehicle Maintenance Platform</p>
+        <div className="pt-1 flex items-center justify-center gap-3">
           <ConnectionBadge status={connectionStatus} />
+          {!user ? (
+            <button
+              type="button"
+              onClick={openAuthModal}
+              className="px-3 py-1 rounded-pill text-[11px] font-bold uppercase tracking-wider bg-bg-surface border border-border-subtle text-text-primary hover:border-accent-primary transition-colors"
+            >
+              Sign In
+            </button>
+          ) : (
+            <span className="px-3 py-1 rounded-pill text-[11px] font-bold uppercase tracking-wider bg-accent-primary/10 border border-accent-primary/25 text-accent-primary">
+              {user.role} • {user.name}
+            </span>
+          )}
         </div>
       </div>
       
@@ -48,17 +65,20 @@ const Landing = () => {
 
 const App = () => {
   return (
-    <RealtimeProvider>
-      <BrowserRouter>
-        <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/theme" element={<ThemeShowcase />} />
-          <Route path="/oem" element={<OemDashboard />} />
-          <Route path="/service" element={<ServiceCenter />} />
-          <Route path="/owner" element={<OwnerApp />} />
-        </Routes>
-      </BrowserRouter>
-    </RealtimeProvider>
+    <AuthProvider>
+      <RealtimeProvider>
+        <BrowserRouter>
+          <Routes>
+            <Route path="/" element={<Landing />} />
+            <Route path="/theme" element={<ThemeShowcase />} />
+            <Route path="/oem" element={<OemDashboard />} />
+            <Route path="/service" element={<ServiceCenter />} />
+            <Route path="/owner" element={<OwnerApp />} />
+          </Routes>
+          <AuthModal />
+        </BrowserRouter>
+      </RealtimeProvider>
+    </AuthProvider>
   );
 };
 

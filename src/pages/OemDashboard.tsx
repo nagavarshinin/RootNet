@@ -1,14 +1,17 @@
 import React, { useMemo, useState } from 'react';
 import {
-  Car,
-  AlertTriangle,
-  Brain,
-  FileText,
-  CheckCircle2,
+  Activity,
   AlertCircle,
-  Wrench,
+  AlertTriangle,
+  Bot,
+  Brain,
+  Car,
+  CheckCircle2,
+  Factory,
+  FileText,
   RefreshCw,
   ShieldCheck,
+  Wrench,
 } from 'lucide-react';
 import { DashboardLayout } from '../layouts/DashboardLayout';
 import { HealthScoreGauge } from '../components/HealthScoreGauge';
@@ -32,11 +35,47 @@ import {
   Bar,
 } from 'recharts';
 import { useRealtime } from '../context/useRealtime';
-import type { ActivityType, AlertItem, Vehicle } from '../types/domain';
+import { useAuth } from '../context/useAuth';
+import type { ActivityType, AlertItem, SensorReading, Vehicle } from '../types/domain';
 
-type DashboardSection = 'overview' | 'vehicles' | 'alerts' | 'activity';
+type DashboardSection = 'overview' | 'vehicles' | 'alerts' | 'agents' | 'insights';
 type AlertFilter = 'all' | 'critical' | 'warning' | 'info' | 'done';
 type ChartView = 'both' | 'trend' | 'problems';
+
+const SENSOR_PRESETS: Record<string, SensorReading> = {
+  Healthy: {
+    temperature_c: 37,
+    vibration_mms: 1.6,
+    rpm: 2650,
+    pressure_bar: 3.25,
+    voltage_v: 400,
+    coolant_flow_lpm: 12.9,
+  },
+  'Battery Heat': {
+    temperature_c: 91,
+    vibration_mms: 2.8,
+    rpm: 3400,
+    pressure_bar: 3.0,
+    voltage_v: 352,
+    coolant_flow_lpm: 9.0,
+  },
+  'Coolant Warning': {
+    temperature_c: 66,
+    vibration_mms: 2.2,
+    rpm: 3000,
+    pressure_bar: 2.4,
+    voltage_v: 389,
+    coolant_flow_lpm: 6.2,
+  },
+  'High Vibration': {
+    temperature_c: 61,
+    vibration_mms: 8.6,
+    rpm: 4850,
+    pressure_bar: 2.95,
+    voltage_v: 391,
+    coolant_flow_lpm: 11.1,
+  },
+};
 
 function getActivityVisual(type: ActivityType) {
   switch (type) {
@@ -64,7 +103,16 @@ function getFriendlyVehicleNote(vehicle: Vehicle): string {
 }
 
 export const OemDashboard: React.FC = () => {
-  const { snapshot, searchQuery, setSearchQuery, acknowledgeAlert, runDiagnostics } = useRealtime();
+  const {
+    snapshot,
+    searchQuery,
+    setSearchQuery,
+    acknowledgeAlert,
+    runDiagnostics,
+    submitTelemetry,
+    generateManufacturingReport,
+  } = useRealtime();
+  const { user, openAuthModal } = useAuth();
 
   const [section, setSection] = useState<DashboardSection>('overview');
   const [alertFilter, setAlertFilter] = useState<AlertFilter>('all');
@@ -73,7 +121,12 @@ export const OemDashboard: React.FC = () => {
   const [selectedAlert, setSelectedAlert] = useState<AlertItem | null>(null);
   const [selectedVehicle, setSelectedVehicle] = useState<Vehicle | null>(null);
   const [isInsightOpen, setIsInsightOpen] = useState(false);
+  const [isTelemetryOpen, setIsTelemetryOpen] = useState(false);
+  const [telemetryVehicleId, setTelemetryVehicleId] = useState('v3');
+  const [sensorForm, setSensorForm] = useState<SensorReading>(SENSOR_PRESETS['Healthy']);
   const [isRunningCheck, setIsRunningCheck] = useState(false);
+  const [isGeneratingReport, setIsGeneratingReport] = useState(false);
+  const [actionError, setActionError] = useState<string | null>(null);
 
   const q = searchQuery.trim().toLowerCase();
 
@@ -114,7 +167,20 @@ export const OemDashboard: React.FC = () => {
     );
   }
 
-  const { fleetStats, healthTrend, faultCategories, aiInsight, recentActivity, vehicles, updatedAt } = snapshot;
+  const {
+    fleetStats,
+    mlInfo,
+    healthTrend,
+    faultCategories,
+    aiInsight,
+    recentActivity,
+    vehicles,
+    agentRuns,
+    manufacturingReports,
+    feedback,
+    updatedAt,
+  } = snapshot;
+
   const insightVehicle = vehicles.find((v) => v.id === aiInsight.vehicleId);
   const activeVehicleModalData = selectedVehicle
     ? vehicles.find((v) => v.id === selectedVehicle.id) || selectedVehicle
@@ -122,17 +188,63 @@ export const OemDashboard: React.FC = () => {
   const urgentVehicle = vehicles.find((v) => v.status === 'critical') || vehicles.find((v) => v.faults.length > 0);
   const openAlertsCount = snapshot.alerts.filter((a) => !a.acknowledged).length;
 
+  const ensureAuth = () => {
+    if (!user) {
+      openAuthModal();
+      return false;
+    }
+    return true;
+  };
+
   const handleAcknowledge = async (alertId: string) => {
-    await acknowledgeAlert(alertId);
-    setSelectedAlert(null);
+    if (!ensureAuth()) return;
+    try {
+      await acknowledgeAlert(alertId);
+      setSelectedAlert(null);
+      setActionError(null);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Unable to mark alert done.');
+    }
   };
 
   const handleRunVehicleCheck = async (vehicleId: string) => {
+    if (!ensureAuth()) return;
     setIsRunningCheck(true);
+    setActionError(null);
     try {
       await runDiagnostics(vehicleId);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Health check failed.');
     } finally {
       setIsRunningCheck(false);
+    }
+  };
+
+  const handleSubmitTelemetry = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!ensureAuth()) return;
+    setIsRunningCheck(true);
+    setActionError(null);
+    try {
+      await submitTelemetry(telemetryVehicleId, sensorForm);
+      setIsTelemetryOpen(false);
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Sensor submission failed.');
+    } finally {
+      setIsRunningCheck(false);
+    }
+  };
+
+  const handleGenerateReport = async () => {
+    if (!ensureAuth()) return;
+    setIsGeneratingReport(true);
+    setActionError(null);
+    try {
+      await generateManufacturingReport();
+    } catch (err) {
+      setActionError(err instanceof Error ? err.message : 'Failed to generate report.');
+    } finally {
+      setIsGeneratingReport(false);
     }
   };
 
@@ -140,7 +252,8 @@ export const OemDashboard: React.FC = () => {
     { id: 'overview', label: 'Overview' },
     { id: 'vehicles', label: `Vehicles (${vehicles.length})` },
     { id: 'alerts', label: `Alerts (${openAlertsCount})` },
-    { id: 'activity', label: 'Recent Updates' },
+    { id: 'agents', label: `Agents (${agentRuns.length})` },
+    { id: 'insights', label: `Insights (${manufacturingReports.length})` },
   ];
 
   const alertFilterOptions: { id: AlertFilter; label: string }[] = [
@@ -154,77 +267,100 @@ export const OemDashboard: React.FC = () => {
   const showOverviewBlock = section === 'overview';
   const showVehiclesBlock = section === 'overview' || section === 'vehicles';
   const showAlertsBlock = section === 'overview' || section === 'alerts';
-  const showActivityBlock = section === 'overview' || section === 'activity';
+  const showAgentsBlock = section === 'agents' || section === 'overview';
+  const showInsightsBlock = section === 'insights' || section === 'overview';
 
   return (
     <DashboardLayout>
       <div className="space-y-7">
         {/* Friendly Summary Banner + Flexible Section Switcher */}
-        <div className="bg-bg-surface p-5 md:p-6 rounded-card border border-border-subtle flex flex-col xl:flex-row xl:items-center justify-between gap-4">
-          <div className="space-y-1.5">
-            <div className="flex items-center gap-2 text-xs font-semibold text-accent-primary">
-              <ShieldCheck className="w-4 h-4" />
-              Live Summary • Updated {new Date(updatedAt).toLocaleTimeString()}
+        <div className="bg-bg-surface p-5 md:p-6 rounded-card border border-border-subtle flex flex-col gap-4">
+          <div className="flex flex-col xl:flex-row xl:items-center justify-between gap-4">
+            <div className="space-y-1.5">
+              <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-accent-primary">
+                <ShieldCheck className="w-4 h-4" />
+                Live Summary • Updated {new Date(updatedAt).toLocaleTimeString()}
+                {mlInfo && (
+                  <span className="px-2 py-0.5 rounded-pill bg-bg-primary border border-border-subtle text-text-secondary text-[10px]">
+                    Model {mlInfo.modelVersion} • {mlInfo.datasetSource === 'synthetic_physics_based' ? 'Synthetic Physics Data' : mlInfo.datasetSource}
+                  </span>
+                )}
+              </div>
+              <h1 className="text-xl md:text-2xl font-bold text-text-primary">
+                {urgentVehicle
+                  ? `${urgentVehicle.name} (${urgentVehicle.licensePlate}) needs a checkup soon.`
+                  : 'All tracked cars are running smoothly right now.'}
+              </h1>
+              <p className="text-sm text-text-secondary">
+                {getPlainFleetSummary(fleetStats.fleetHealthScore)}{' '}
+                {openAlertsCount > 0
+                  ? `${openAlertsCount} alert${openAlertsCount > 1 ? 's are' : ' is'} waiting to be reviewed.`
+                  : 'No open alerts right now.'}
+              </p>
             </div>
-            <h1 className="text-xl md:text-2xl font-bold text-text-primary">
-              {urgentVehicle
-                ? `${urgentVehicle.name} (${urgentVehicle.licensePlate}) needs a checkup soon.`
-                : 'All tracked cars are running smoothly right now.'}
-            </h1>
-            <p className="text-sm text-text-secondary">
-              {getPlainFleetSummary(fleetStats.fleetHealthScore)}{' '}
-              {openAlertsCount > 0
-                ? `${openAlertsCount} alert${openAlertsCount > 1 ? 's are' : ' is'} waiting to be reviewed.`
-                : 'No open alerts right now.'}
-            </p>
-          </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {urgentVehicle && (
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setSelectedVehicle(urgentVehicle)}
-                className="px-4 py-2.5 rounded-pill bg-accent-primary text-bg-primary text-sm font-bold hover:bg-opacity-90 transition-opacity"
+                onClick={() => {
+                  if (!ensureAuth()) return;
+                  setActionError(null);
+                  setIsTelemetryOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-pill bg-accent-primary text-bg-primary text-sm font-bold hover:bg-opacity-90 transition-opacity"
               >
-                Check {urgentVehicle.licensePlate}
+                <Activity className="w-4 h-4" />
+                Send Sensor Reading
               </button>
-            )}
-            <div className="flex flex-wrap bg-bg-primary p-1 rounded-pill border border-border-subtle gap-1">
-              {sectionTabs.map((tab) => (
+              {urgentVehicle && (
                 <button
-                  key={tab.id}
                   type="button"
-                  onClick={() => setSection(tab.id)}
-                  className={`px-3.5 py-1.5 rounded-pill text-xs font-bold transition-colors ${
-                    section === tab.id
-                      ? 'bg-accent-primary text-bg-primary'
-                      : 'text-text-secondary hover:text-text-primary'
-                  }`}
+                  onClick={() => setSelectedVehicle(urgentVehicle)}
+                  className="px-4 py-2.5 rounded-pill bg-bg-primary border border-border-subtle text-text-primary text-sm font-bold hover:border-accent-primary transition-colors"
                 >
-                  {tab.label}
+                  Check {urgentVehicle.licensePlate}
                 </button>
-              ))}
+              )}
             </div>
+          </div>
+
+          <div className="flex flex-wrap bg-bg-primary p-1 rounded-pill border border-border-subtle gap-1 self-start">
+            {sectionTabs.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setSection(tab.id)}
+                className={`px-3.5 py-1.5 rounded-pill text-xs font-bold transition-colors ${
+                  section === tab.id
+                    ? 'bg-accent-primary text-bg-primary'
+                    : 'text-text-secondary hover:text-text-primary'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
         </div>
 
-        {/* Search Reset Notice */}
+        {actionError && (
+          <div className="p-3 rounded-lg bg-status-critical/10 border border-status-critical/30 text-status-critical text-sm font-semibold flex items-center justify-between">
+            <span>{actionError}</span>
+            <button type="button" onClick={() => setActionError(null)} className="text-xs underline">Dismiss</button>
+          </div>
+        )}
+
         {q && (
           <div className="flex items-center justify-between px-4 py-2.5 rounded-lg bg-bg-surface border border-border-subtle text-sm">
             <span className="text-text-secondary">
               Filtering results for <strong className="text-text-primary">&ldquo;{searchQuery}&rdquo;</strong>
             </span>
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              className="text-accent-primary font-bold text-xs hover:underline"
-            >
+            <button type="button" onClick={() => setSearchQuery('')} className="text-accent-primary font-bold text-xs hover:underline">
               Clear search
             </button>
           </div>
         )}
 
-        {/* Top Section: Overall Health & Easy-to-Read Cards */}
+        {/* Top Section: Overall Health & Real ML Metrics */}
         {showOverviewBlock && (
           <div className="flex flex-col lg:flex-row gap-6">
             <div className="flex-shrink-0 flex flex-col items-center justify-center p-6 bg-bg-surface rounded-card border border-border-subtle w-full lg:w-72">
@@ -240,11 +376,11 @@ export const OemDashboard: React.FC = () => {
             <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-4">
               <StatCard
                 title="Total Vehicles"
-                value={fleetStats.totalVehicles.toLocaleString()}
+                value={fleetStats.totalVehicles}
                 icon={Car}
-                trend={`${vehicles.length} live now`}
+                trend={`${fleetStats.totalReadings} readings`}
                 trendUp={true}
-                helper="Cars connected to RootNet for automatic health monitoring."
+                helper="Vehicles stored in SQLite with real sensor telemetry history."
               />
               <StatCard
                 title="Need Urgent Help"
@@ -252,15 +388,19 @@ export const OemDashboard: React.FC = () => {
                 icon={AlertTriangle}
                 trend={fleetStats.criticalCount > 0 ? 'Check soon' : 'All good'}
                 trendUp={fleetStats.criticalCount === 0}
-                helper="Vehicles with serious warnings that should be inspected first."
+                helper="Predicted Critical by the trained RandomForest ML model."
               />
               <StatCard
-                title="Prediction Accuracy"
-                value={`${fleetStats.aiAccuracy}%`}
+                title="Model Test Accuracy"
+                value={fleetStats.aiAccuracy > 0 ? `${fleetStats.aiAccuracy}%` : 'N/A'}
                 icon={Brain}
-                trend="Live"
-                trendUp={true}
-                helper="How often our early warnings correctly spot real car issues."
+                trend={mlInfo ? `F1 ${mlInfo.statusMacroF1}` : 'No model'}
+                trendUp={fleetStats.aiAccuracy >= 85}
+                helper={
+                  mlInfo?.datasetSource === 'synthetic_physics_based'
+                    ? 'Measured on synthetic physics-based test split (not field OEM data).'
+                    : 'Measured on held-out test set.'
+                }
               />
             </div>
           </div>
@@ -269,15 +409,7 @@ export const OemDashboard: React.FC = () => {
         {/* Live Tracked Vehicles Section */}
         {showVehiclesBlock && (
           <div className="space-y-4">
-            <div className="flex items-center justify-between">
-              <div>
-                <h3 className="text-text-primary text-lg font-bold">Tracked Vehicles</h3>
-                <p className="text-xs text-text-secondary">
-                  Tap any vehicle to see its status in plain English or run a live check.
-                </p>
-              </div>
-            </div>
-
+            <h3 className="text-text-primary text-lg font-bold">Tracked Vehicles</h3>
             {filteredVehicles.length === 0 ? (
               <div className="bg-bg-surface p-6 rounded-card border border-border-subtle text-center text-sm text-text-secondary">
                 No vehicles match &ldquo;{searchQuery}&rdquo;.
@@ -296,9 +428,9 @@ export const OemDashboard: React.FC = () => {
                     <div className="px-2 flex items-center justify-between text-xs text-text-secondary">
                       <span>Health: <strong className="text-text-primary">{vehicle.healthScore}%</strong></span>
                       <span>
-                        {vehicle.faults.length > 0
-                          ? `${vehicle.faults.length} active issue${vehicle.faults.length > 1 ? 's' : ''}`
-                          : 'No active issues'}
+                        {vehicle.latestPrediction
+                          ? `ML: ${vehicle.latestPrediction.confidence}% sure`
+                          : 'Awaiting reading'}
                       </span>
                     </div>
                   </div>
@@ -327,7 +459,7 @@ export const OemDashboard: React.FC = () => {
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4">
                 <div>
                   <h3 className="text-text-primary font-bold text-lg">Alerts &amp; Warnings</h3>
-                  <p className="text-xs text-text-secondary">Filter by urgency or review items already marked done.</p>
+                  <p className="text-xs text-text-secondary">Filter by urgency or review completed items.</p>
                 </div>
                 <div className="flex flex-wrap gap-1.5">
                   {alertFilterOptions.map((option) => (
@@ -383,7 +515,7 @@ export const OemDashboard: React.FC = () => {
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <div>
                 <h3 className="text-text-primary font-bold text-lg">Health &amp; Problem Charts</h3>
-                <p className="text-xs text-text-secondary">Switch layout to inspect trends or top problems up close.</p>
+                <p className="text-xs text-text-secondary">Computed directly from persisted SQLite ML predictions and faults.</p>
               </div>
               <div className="flex bg-bg-surface p-1 rounded-pill border border-border-subtle gap-1 self-start">
                 {(
@@ -411,12 +543,12 @@ export const OemDashboard: React.FC = () => {
 
             <div className={`grid grid-cols-1 ${chartView === 'both' ? 'md:grid-cols-2' : ''} gap-6`}>
               {(chartView === 'both' || chartView === 'trend') && (
-                <ChartCard title="Health Over the Last 7 Days">
+                <ChartCard title="ML Health Prediction History">
                   <ResponsiveContainer width="100%" height="100%">
                     <LineChart data={healthTrend} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
                       <XAxis dataKey="day" stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} />
-                      <YAxis stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} domain={['auto', 100]} />
+                      <YAxis stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} domain={[0, 100]} />
                       <RechartsTooltip
                         contentStyle={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', borderRadius: '8px' }}
                         itemStyle={{ color: 'var(--text-primary)' }}
@@ -428,12 +560,12 @@ export const OemDashboard: React.FC = () => {
               )}
 
               {(chartView === 'both' || chartView === 'problems') && (
-                <ChartCard title="Most Common Problems">
+                <ChartCard title="Detected Problem Categories">
                   <ResponsiveContainer width="100%" height="100%">
                     <BarChart data={faultCategories} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
                       <CartesianGrid strokeDasharray="3 3" stroke="var(--border-subtle)" vertical={false} />
                       <XAxis dataKey="name" stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} />
-                      <YAxis stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} />
+                      <YAxis stroke="var(--text-secondary)" fontSize={12} tickLine={false} axisLine={false} allowDecimals={false} />
                       <RechartsTooltip
                         contentStyle={{ backgroundColor: 'var(--bg-surface)', borderColor: 'var(--border-subtle)', borderRadius: '8px' }}
                         cursor={{ fill: 'var(--bg-surface-hover)' }}
@@ -447,19 +579,138 @@ export const OemDashboard: React.FC = () => {
           </div>
         )}
 
-        {/* Recent Updates */}
-        {showActivityBlock && (
+        {/* Multi-Agent Execution Trace */}
+        {showAgentsBlock && (
+          <div className="space-y-4">
+            <div className="flex items-center gap-2">
+              <Bot className="w-5 h-5 text-accent-primary" />
+              <h3 className="text-text-primary font-bold text-lg">Multi-Agent Workflow Runs</h3>
+            </div>
+            <div className="space-y-3">
+              {agentRuns.slice(0, section === 'agents' ? 12 : 3).map((run) => (
+                <div key={run.id} className="bg-bg-surface p-4 rounded-card border border-border-subtle space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-sm font-bold text-text-primary">{run.summary}</p>
+                    <span className="text-[11px] text-text-secondary">
+                      {run.triggerType} • {run.durationMs}ms • {new Date(run.createdAt).toLocaleTimeString()}
+                    </span>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-5 gap-2">
+                    {run.steps.map((step, i) => (
+                      <div
+                        key={`${run.id}-${i}`}
+                        className="bg-bg-primary p-2.5 rounded-lg border border-border-subtle text-xs space-y-1"
+                      >
+                        <div className="flex items-center justify-between gap-1">
+                          <span className="font-bold text-text-primary truncate">{step.agent}</span>
+                          <span
+                            className={`text-[10px] font-bold uppercase ${
+                              step.status === 'ok'
+                                ? 'text-status-healthy'
+                                : step.status === 'error'
+                                ? 'text-status-critical'
+                                : 'text-text-secondary'
+                            }`}
+                          >
+                            {step.status}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-text-secondary line-clamp-2">{step.summary}</p>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              ))}
+            </div>
+          </div>
+        )}
+
+        {/* Manufacturing Insights & Customer Feedback Summary */}
+        {showInsightsBlock && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <Factory className="w-5 h-5 text-accent-primary" />
+                <h3 className="text-text-primary font-bold text-lg">Manufacturing Insights</h3>
+              </div>
+              <button
+                type="button"
+                disabled={isGeneratingReport}
+                onClick={() => void handleGenerateReport()}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-pill bg-accent-primary text-bg-primary text-xs font-bold hover:bg-opacity-90 disabled:opacity-50"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${isGeneratingReport ? 'animate-spin' : ''}`} />
+                {isGeneratingReport ? 'Generating...' : 'Generate Report'}
+              </button>
+            </div>
+
+            {manufacturingReports.length === 0 ? (
+              <div className="bg-bg-surface p-6 rounded-card border border-border-subtle text-sm text-text-secondary text-center">
+                No manufacturing reports yet. Click &ldquo;Generate Report&rdquo; to analyze fleet defects.
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                {manufacturingReports.slice(0, section === 'insights' ? 10 : 2).map((report) => (
+                  <div key={report.id} className="bg-bg-surface p-5 rounded-card border border-border-subtle space-y-2.5">
+                    <div className="flex items-start justify-between gap-2">
+                      <h4 className="font-bold text-text-primary text-sm">{report.title}</h4>
+                      <StatusBadge
+                        status={
+                          report.severity === 'critical'
+                            ? 'critical'
+                            : report.severity === 'high' || report.severity === 'medium'
+                            ? 'warning'
+                            : 'healthy'
+                        }
+                      />
+                    </div>
+                    <p className="text-xs text-text-secondary">{report.recommendation}</p>
+                    <p className="text-[11px] text-text-secondary">
+                      Affected vehicles: <strong className="text-text-primary">{report.affectedCount}</strong> •{' '}
+                      {new Date(report.createdAt).toLocaleString()}
+                    </p>
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {feedback.length > 0 && (
+              <div className="bg-bg-surface rounded-card border border-border-subtle p-5 space-y-3">
+                <h4 className="text-sm font-bold text-text-primary">Recent Customer Feedback ({feedback.length})</h4>
+                <div className="space-y-2">
+                  {feedback.slice(0, 4).map((fb) => (
+                    <div key={fb.id} className="bg-bg-primary p-3 rounded-lg border border-border-subtle flex items-start justify-between gap-3">
+                      <div>
+                        <p className="text-xs font-bold text-text-primary">{fb.summary}</p>
+                        {fb.comment && <p className="text-xs text-text-secondary mt-0.5">&ldquo;{fb.comment}&rdquo;</p>}
+                      </div>
+                      <StatusBadge
+                        status={fb.sentiment === 'positive' ? 'healthy' : fb.sentiment === 'negative' ? 'critical' : 'info'}
+                        label={fb.sentiment}
+                      />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* Recent Activity */}
+        {showOverviewBlock && (
           <div>
             <h3 className="text-text-primary font-bold text-lg mb-3">Recent Updates</h3>
             <div className="bg-bg-surface rounded-card border border-border-subtle overflow-hidden">
-              {recentActivity.map((activity, index) => {
+              {recentActivity.slice(0, 8).map((activity, index, arr) => {
                 const { icon: Icon, color } = getActivityVisual(activity.type);
                 return (
-                  <div key={activity.id} className={`flex items-start gap-4 p-4 ${index !== recentActivity.length - 1 ? 'border-b border-border-subtle' : ''}`}>
+                  <div key={activity.id} className={`flex items-start gap-4 p-4 ${index !== arr.length - 1 ? 'border-b border-border-subtle' : ''}`}>
                     <Icon className={`w-5 h-5 mt-0.5 ${color}`} />
                     <div className="flex-1">
                       <p className="text-sm font-medium text-text-primary">{activity.text}</p>
-                      <p className="text-xs text-text-secondary mt-1">{activity.time}</p>
+                      <p className="text-xs text-text-secondary mt-1">
+                        {activity.agent ? `${activity.agent} • ` : ''}{activity.time}
+                      </p>
                     </div>
                   </div>
                 );
@@ -469,28 +720,91 @@ export const OemDashboard: React.FC = () => {
         )}
       </div>
 
-      {/* Smart Checkup Detail Modal */}
+      {/* Send Sensor Reading Modal */}
       <Modal
-        isOpen={isInsightOpen}
-        onClose={() => setIsInsightOpen(false)}
-        title="Smart Checkup Details"
+        isOpen={isTelemetryOpen}
+        onClose={() => setIsTelemetryOpen(false)}
+        title="Send Live Sensor Reading"
       >
-        <div className="space-y-4">
-          <p className="text-text-secondary text-sm">
-            Here is a simple summary of the highest-priority warning our system noticed.
+        <form onSubmit={(e) => void handleSubmitTelemetry(e)} className="space-y-4">
+          <p className="text-xs text-text-secondary">
+            Runs through the real Python scikit-learn ML worker and triggers the Master Agent workflow (all 6 agents).
           </p>
+
+          <div>
+            <label className="block text-text-secondary text-xs font-bold uppercase tracking-wider mb-1">Vehicle</label>
+            <select
+              value={telemetryVehicleId}
+              onChange={(e) => setTelemetryVehicleId(e.target.value)}
+              className="w-full bg-bg-primary border border-border-subtle rounded-lg px-3 py-2.5 text-sm text-text-primary"
+            >
+              {vehicles.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name} ({v.licensePlate})
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {Object.entries(SENSOR_PRESETS).map(([label, preset]) => (
+              <button
+                key={label}
+                type="button"
+                onClick={() => setSensorForm(preset)}
+                className="px-2.5 py-1 rounded-pill text-[11px] font-bold bg-bg-primary border border-border-subtle text-text-secondary hover:text-text-primary hover:border-accent-primary"
+              >
+                {label}
+              </button>
+            ))}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            {(
+              [
+                ['temperature_c', 'Temp (°C)'],
+                ['vibration_mms', 'Vibration (mm/s)'],
+                ['rpm', 'RPM'],
+                ['pressure_bar', 'Pressure (bar)'],
+                ['voltage_v', 'Voltage (V)'],
+                ['coolant_flow_lpm', 'Coolant (L/min)'],
+              ] as const
+            ).map(([key, label]) => (
+              <div key={key}>
+                <label className="block text-text-secondary text-[11px] font-bold mb-1">{label}</label>
+                <input
+                  type="number"
+                  step="any"
+                  required
+                  value={sensorForm[key]}
+                  onChange={(e) => setSensorForm({ ...sensorForm, [key]: Number(e.target.value) })}
+                  className="w-full bg-bg-primary border border-border-subtle rounded-lg px-3 py-2 text-sm text-text-primary"
+                />
+              </div>
+            ))}
+          </div>
+
+          <button
+            type="submit"
+            disabled={isRunningCheck}
+            className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 disabled:opacity-50"
+          >
+            {isRunningCheck ? 'Running ML + Agents...' : 'Analyze with ML & Agents'}
+          </button>
+        </form>
+      </Modal>
+
+      {/* Smart Checkup Detail Modal */}
+      <Modal isOpen={isInsightOpen} onClose={() => setIsInsightOpen(false)} title="Smart Checkup Details">
+        <div className="space-y-4">
           <div className="bg-bg-primary p-4 rounded-lg border border-border-subtle space-y-2">
             <h4 className="text-text-primary font-bold">{aiInsight.title}</h4>
-            <p className="text-status-critical font-semibold text-sm">
-              Likely reason: {aiInsight.rootCause}
-            </p>
-            <ul className="text-sm text-text-secondary list-disc pl-5 space-y-1 pt-2">
-              <li>
-                Vehicle: {aiInsight.vehicleName} {aiInsight.licensePlate && `(${aiInsight.licensePlate})`}
-              </li>
-              {insightVehicle && <li>Health right now: {insightVehicle.healthScore}%</li>}
-              <li>How sure we are: {aiInsight.confidence}%</li>
-              <li>First noticed: {new Date(aiInsight.detectedAt).toLocaleTimeString()}</li>
+            <p className="text-status-critical font-semibold text-sm">Likely reason: {aiInsight.rootCause}</p>
+            <p className="text-xs text-text-secondary">{aiInsight.description}</p>
+            <ul className="text-xs text-text-secondary list-disc pl-5 space-y-1 pt-2">
+              <li>Vehicle: {aiInsight.vehicleName} ({aiInsight.licensePlate})</li>
+              <li>Model: {aiInsight.modelVersion} ({aiInsight.datasetSource})</li>
+              <li>Confidence: {aiInsight.confidence}%</li>
             </ul>
           </div>
           {insightVehicle && (
@@ -498,10 +812,10 @@ export const OemDashboard: React.FC = () => {
               type="button"
               disabled={isRunningCheck}
               onClick={() => void handleRunVehicleCheck(insightVehicle.id)}
-              className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 inline-flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${isRunningCheck ? 'animate-spin' : ''}`} />
-              {isRunningCheck ? 'Checking Vehicle...' : 'Run Live Checkup Now'}
+              {isRunningCheck ? 'Checking Vehicle...' : 'Re-run ML Checkup'}
             </button>
           )}
         </div>
@@ -531,68 +845,47 @@ export const OemDashboard: React.FC = () => {
               <p className="text-xs text-text-secondary">{getFriendlyVehicleNote(activeVehicleModalData)}</p>
             </div>
 
-            <div className="space-y-2">
-              <p className="text-xs font-bold uppercase tracking-wider text-text-secondary">
-                Current Issues ({activeVehicleModalData.faults.length})
-              </p>
-              {activeVehicleModalData.faults.length === 0 ? (
-                <p className="text-sm text-status-healthy font-medium">No problems detected right now.</p>
-              ) : (
-                activeVehicleModalData.faults.map((fault) => (
-                  <div key={fault.id} className="bg-bg-primary p-3 rounded-lg border border-border-subtle">
-                    <p className="text-sm font-bold text-text-primary">{fault.title}</p>
-                    <p className="text-xs text-text-secondary mt-1">{fault.description}</p>
-                  </div>
-                ))
-              )}
-            </div>
+            {activeVehicleModalData.latestReading && (
+              <div className="grid grid-cols-3 gap-2 text-xs">
+                <div className="bg-bg-primary p-2.5 rounded-lg border border-border-subtle">
+                  <span className="text-text-secondary block">Temp</span>
+                  <strong className="text-text-primary">{activeVehicleModalData.latestReading.temperature_c}°C</strong>
+                </div>
+                <div className="bg-bg-primary p-2.5 rounded-lg border border-border-subtle">
+                  <span className="text-text-secondary block">Vibration</span>
+                  <strong className="text-text-primary">{activeVehicleModalData.latestReading.vibration_mms} mm/s</strong>
+                </div>
+                <div className="bg-bg-primary p-2.5 rounded-lg border border-border-subtle">
+                  <span className="text-text-secondary block">Voltage</span>
+                  <strong className="text-text-primary">{activeVehicleModalData.latestReading.voltage_v} V</strong>
+                </div>
+              </div>
+            )}
 
             <button
               type="button"
               disabled={isRunningCheck}
               onClick={() => void handleRunVehicleCheck(activeVehicleModalData.id)}
-              className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 transition-opacity inline-flex items-center justify-center gap-2 disabled:opacity-60"
+              className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 inline-flex items-center justify-center gap-2 disabled:opacity-60"
             >
               <RefreshCw className={`w-4 h-4 ${isRunningCheck ? 'animate-spin' : ''}`} />
-              {isRunningCheck ? 'Checking...' : 'Run Health Check'}
+              {isRunningCheck ? 'Checking...' : 'Run ML Health Check'}
             </button>
           </div>
         )}
       </Modal>
 
       {/* Alert Detail Modal */}
-      <Modal
-        isOpen={Boolean(selectedAlert)}
-        onClose={() => setSelectedAlert(null)}
-        title="Alert Details"
-      >
+      <Modal isOpen={Boolean(selectedAlert)} onClose={() => setSelectedAlert(null)} title="Alert Details">
         {selectedAlert && (
           <div className="space-y-4">
             <h4 className="text-text-primary font-bold">{selectedAlert.title}</h4>
             <p className="text-text-secondary text-sm">{selectedAlert.subtitle}</p>
-            <p className="text-text-primary text-sm">
-              Priority:{' '}
-              <span
-                className={
-                  selectedAlert.severity === 'critical'
-                    ? 'text-status-critical font-bold'
-                    : selectedAlert.severity === 'warning'
-                    ? 'text-status-warning font-bold'
-                    : 'text-status-info font-bold'
-                }
-              >
-                {selectedAlert.severity === 'critical'
-                  ? 'URGENT'
-                  : selectedAlert.severity === 'warning'
-                  ? 'WARNING'
-                  : 'UPDATE'}
-              </span>
-            </p>
             {!selectedAlert.acknowledged ? (
               <button
                 type="button"
                 onClick={() => void handleAcknowledge(selectedAlert.id)}
-                className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 transition-opacity mt-2"
+                className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90"
               >
                 Mark as Done
               </button>
