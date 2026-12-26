@@ -1,5 +1,3 @@
-import React from 'react';
-
 const ThemeShowcase = () => {
   return (
     <div className="p-8 space-y-8 min-h-screen">

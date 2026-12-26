@@ -6,9 +6,10 @@ interface TechnicianCardProps {
   status: 'busy' | 'available';
   currentTask?: string;
   onAssign?: () => void;
+  onRelease?: () => void;
 }
 
-export const TechnicianCard: React.FC<TechnicianCardProps> = ({ name, avatarSeed, status, currentTask, onAssign }) => {
+export const TechnicianCard: React.FC<TechnicianCardProps> = ({ name, avatarSeed, status, currentTask, onAssign, onRelease }) => {
   return (
     <div className="flex items-center justify-between p-4 bg-bg-primary rounded-xl border border-border-subtle group hover:border-accent-primary/30 transition-colors">
       <div className="flex items-center gap-4">
@@ -27,6 +28,13 @@ export const TechnicianCard: React.FC<TechnicianCardProps> = ({ name, avatarSeed
           className="text-accent-primary text-xs font-bold px-3 py-1.5 rounded-pill border border-accent-primary/20 hover:bg-accent-primary/10 transition-colors"
         >
           Assign
+        </button>
+      ) : onRelease ? (
+        <button
+          onClick={onRelease}
+          className="text-text-secondary hover:text-text-primary text-xs font-semibold px-3 py-1.5 rounded-pill border border-border-subtle hover:border-accent-primary/30 transition-colors"
+        >
+          Release
         </button>
       ) : (
         <span className="text-text-secondary text-xs font-semibold">Busy</span>

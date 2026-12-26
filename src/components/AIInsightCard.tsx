@@ -15,10 +15,10 @@ export const AIInsightCard: React.FC<AIInsightCardProps> = ({ title, confidence,
       <div className="flex justify-between items-start mb-4">
         <div className="flex items-center gap-2 text-accent-primary font-semibold text-sm">
           <Activity className="w-4 h-4" />
-          AI Diagnosis
+          Smart Checkup
         </div>
         <div className="text-accent-primary font-bold text-sm">
-          {confidence}% Conf.
+          {confidence}% Sure
         </div>
       </div>
       
@@ -30,7 +30,7 @@ export const AIInsightCard: React.FC<AIInsightCardProps> = ({ title, confidence,
           <Zap className="w-5 h-5 fill-current" />
         </div>
         <div>
-          <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">Root Cause</span>
+          <span className="text-[10px] font-bold uppercase tracking-wider text-text-secondary">What&apos;s likely causing this</span>
           <p className="text-sm font-semibold text-text-primary">{rootCause}</p>
         </div>
       </div>
@@ -39,7 +39,7 @@ export const AIInsightCard: React.FC<AIInsightCardProps> = ({ title, confidence,
         onClick={onInvestigate}
         className="w-full bg-accent-primary text-bg-primary font-bold py-3 rounded-pill hover:bg-opacity-90 transition-opacity"
       >
-        Investigate &rarr;
+        See Details &rarr;
       </button>
     </div>
   );

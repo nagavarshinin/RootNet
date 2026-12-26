@@ -8,8 +8,9 @@ interface FaultCardProps {
   bay?: string;
   faultTitle: string;
   severity: StatusType;
+  assignedTechnicianName?: string;
   onAssign?: () => void;
-  onRunDiagnostics?: () => void;
+  onRunDiagnostics?: () => Promise<void> | void;
   showAssign?: boolean;
 }
 
@@ -19,18 +20,22 @@ export const FaultCard: React.FC<FaultCardProps> = ({
   bay,
   faultTitle,
   severity,
+  assignedTechnicianName,
   onAssign,
   onRunDiagnostics,
   showAssign = true
 }) => {
   const [isRunning, setIsRunning] = useState(false);
 
-  const handleRun = () => {
+  const handleRun = async () => {
     setIsRunning(true);
-    if (onRunDiagnostics) {
-      onRunDiagnostics();
+    try {
+      if (onRunDiagnostics) {
+        await onRunDiagnostics();
+      }
+    } finally {
+      setIsRunning(false);
     }
-    setTimeout(() => setIsRunning(false), 2000);
   };
 
   return (
@@ -49,6 +54,11 @@ export const FaultCard: React.FC<FaultCardProps> = ({
               Lic: {licensePlate} {bay && `• Bay ${bay}`}
             </p>
             <p className="text-text-primary text-sm font-medium mt-1">{faultTitle}</p>
+            {assignedTechnicianName && (
+              <p className="text-accent-primary text-xs font-semibold mt-1">
+                Assigned: {assignedTechnicianName}
+              </p>
+            )}
           </div>
         </div>
       </div>
