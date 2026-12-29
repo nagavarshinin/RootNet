@@ -1,0 +1,13 @@
+services:
+  - type: web
+    name: rootnet-demo
+    runtime: docker
+    plan: free
+    healthCheckPath: /api/health
+    envVars:
+      - key: PORT
+        value: "4000"
+      - key: PYTHON_BIN
+        value: python3
+      - key: CORS_ORIGIN
+        value: "*"

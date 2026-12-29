@@ -6,7 +6,7 @@ const backendTarget =
   process.env.VITE_DEV_PROXY_TARGET || 'http://localhost:4000'
 
 export default defineConfig({
-  base: '/RootNet/',
+  base: process.env.VITE_BASE_PATH || '/',
 
   plugins: [react()],
 

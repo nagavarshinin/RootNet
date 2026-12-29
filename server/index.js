@@ -1,4 +1,7 @@
+import fs from 'node:fs';
 import http from 'node:http';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import express from 'express';
 import cors from 'cors';
 import { WebSocketServer, WebSocket } from 'ws';
@@ -18,11 +21,17 @@ import { customerEngagementAgent } from './agents/customerEngagementAgent.js';
 import { feedbackAgent } from './agents/feedbackAgent.js';
 import { manufacturingInsightsAgent } from './agents/manufacturingInsightsAgent.js';
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const DIST_DIR = path.resolve(__dirname, '..', 'dist');
 const PORT = Number(process.env.PORT || 4000);
-const ALLOWED_ORIGINS = (process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
-  .split(',')
-  .map((s) => s.trim())
-  .filter(Boolean);
+const ALLOWED_ORIGINS = [
+  ...(process.env.CORS_ORIGIN || 'http://localhost:5173,http://127.0.0.1:5173')
+    .split(',')
+    .map((s) => s.trim())
+    .filter(Boolean),
+  ...(process.env.RENDER_EXTERNAL_URL ? [process.env.RENDER_EXTERNAL_URL] : []),
+  ...(process.env.RAILWAY_PUBLIC_DOMAIN ? [`https://${process.env.RAILWAY_PUBLIC_DOMAIN}`] : []),
+];
 const TELEMETRY_API_KEY = process.env.TELEMETRY_API_KEY || '';
 
 const repo = createDatabase();
@@ -497,6 +506,15 @@ app.post('/api/manufacturing/reports/generate', requireRole('oem'), (_req, res) 
 app.get('/api/activity', (_req, res) => {
   res.json(currentSnapshot().recentActivity);
 });
+
+// Serve built React SPA in production / live demo mode
+if (fs.existsSync(path.join(DIST_DIR, 'index.html'))) {
+  app.use(express.static(DIST_DIR));
+  app.get(/^(?!\/api\/|\/ws$).*/, (req, res, next) => {
+    if (path.extname(req.path)) return next();
+    res.sendFile(path.join(DIST_DIR, 'index.html'));
+  });
+}
 
 // Centralized error handler (never leaks stack traces)
 app.use((err, _req, res, _next) => {

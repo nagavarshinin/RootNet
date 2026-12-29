@@ -9,6 +9,7 @@ import { useRealtime } from './context/useRealtime';
 import { useAuth } from './context/useAuth';
 import { ConnectionBadge } from './components/ConnectionBadge';
 import { AuthModal } from './components/AuthModal';
+import { ErrorBoundary } from './components/ErrorBoundary';
 
 const Landing = () => {
   const { connectionStatus } = useRealtime();
@@ -65,20 +66,22 @@ const Landing = () => {
 
 const App = () => {
   return (
-    <AuthProvider>
-      <RealtimeProvider>
-        <BrowserRouter>
-          <Routes>
-            <Route path="/" element={<Landing />} />
-            <Route path="/theme" element={<ThemeShowcase />} />
-            <Route path="/oem" element={<OemDashboard />} />
-            <Route path="/service" element={<ServiceCenter />} />
-            <Route path="/owner" element={<OwnerApp />} />
-          </Routes>
-          <AuthModal />
-        </BrowserRouter>
-      </RealtimeProvider>
-    </AuthProvider>
+    <ErrorBoundary>
+      <AuthProvider>
+        <RealtimeProvider>
+          <BrowserRouter>
+            <Routes>
+              <Route path="/" element={<Landing />} />
+              <Route path="/theme" element={<ThemeShowcase />} />
+              <Route path="/oem" element={<OemDashboard />} />
+              <Route path="/service" element={<ServiceCenter />} />
+              <Route path="/owner" element={<OwnerApp />} />
+            </Routes>
+            <AuthModal />
+          </BrowserRouter>
+        </RealtimeProvider>
+      </AuthProvider>
+    </ErrorBoundary>
   );
 };
 

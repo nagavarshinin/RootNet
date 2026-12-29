@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "start": "node server/index.js",
     "server": "npm --prefix server run dev",
     "server:start": "npm --prefix server start",
     "dev:all": "node scripts/dev.mjs",

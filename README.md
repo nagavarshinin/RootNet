@@ -72,6 +72,30 @@ npm run dev      # http://localhost:5173 (proxies /api and /ws)
 
 ---
 
+## Live Demo Deployment (Single-Service Production)
+
+In production, `server/index.js` serves the built React `dist/` bundle alongside `/api/*` and `/ws` on a single port (`4000` by default).
+
+### Option A — Deploy to Render (Free Docker Blueprint)
+1. Push your repository to GitHub.
+2. On [Render](https://render.com), choose **New + → Blueprint** and select your repo (it uses [`render.yaml`](render.yaml) and [`Dockerfile`](Dockerfile) automatically).
+3. Once deployed, your live demo URL will serve `/`, `/oem`, `/service`, `/owner`, `/api/*`, and `/ws`.
+
+### Option B — Deploy via Docker (Railway / Fly.io / Cloud Run / Local)
+```bash
+docker build -t rootnet-demo .
+docker run -p 4000:4000 rootnet-demo
+```
+
+### Option C — Local Production Mode
+```bash
+npm run build
+npm start
+# Open http://localhost:4000
+```
+
+---
+
 ## Local Dev Demo Accounts
 
 Seeded once when `server/data/rootnet.db` is empty (password configurable via `DEMO_PASSWORD`, default `rootnet123`):
